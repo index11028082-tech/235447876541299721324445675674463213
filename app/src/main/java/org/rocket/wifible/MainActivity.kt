@@ -7,8 +7,8 @@ import android.bluetooth.le.AdvertiseData
 import android.bluetooth.le.AdvertiseSettings
 import android.bluetooth.le.BluetoothLeAdvertiser
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Bundle
-import android.os.ParcelUuid
 import android.util.Log
 import android.widget.Button
 import android.widget.EditText
@@ -16,14 +16,13 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
-import java.io.File
-import java.util.Random
-import java.util.UUID
+import androidx.core.content.ContextCompat
 
 class MainActivity : AppCompatActivity() {
 
-    private val TAG = "ROCKET"
+    private val TAG = "ROCKET_SENDER"
     private lateinit var output: TextView
+    private lateinit var inputName: EditText
     private lateinit var inputMessage: EditText
     
     private var advertiser: BluetoothLeAdvertiser? = null
@@ -41,24 +40,24 @@ class MainActivity : AppCompatActivity() {
         output = TextView(this)
         output.setPadding(0, 30, 0, 30)
         
+        inputName = EditText(this)
+        inputName.hint = "Имя устройства (до 10 символов)"
+        inputName.setText("MY_NAME")
+
         inputMessage = EditText(this)
         inputMessage.hint = "Текст рекламы"
-        inputMessage.setText("ROCKET")
-
-        val btnWifi = Button(this)
-        btnWifi.text = "Показать Wi-Fi пароли (root)"
-        btnWifi.setOnClickListener { dumpWifi() }
+        inputMessage.setText("HELLO")
 
         val btnStart = Button(this)
-        btnStart.text = "Старт BLE-спам"
+        btnStart.text = "Старт вещания"
         btnStart.setOnClickListener { startBleSpam() }
 
         val btnStop = Button(this)
-        btnStop.text = "Стоп BLE-спам"
+        btnStop.text = "Стоп"
         btnStop.setOnClickListener { stopBleSpam() }
         
+        root.addView(inputName)
         root.addView(inputMessage)
-        root.addView(btnWifi)
         root.addView(btnStart)
         root.addView(btnStop)
         root.addView(output)
@@ -87,7 +86,7 @@ class MainActivity : AppCompatActivity() {
         if (spam) return
 
         spam = true
-        output.text = "BLE-спам запущен..."
+        output.text = "Вещание запущено..."
 
         spamThread = Thread {
             val messageBytes = inputMessage.text.toString().toByteArray(Charsets.UTF_8)
@@ -98,8 +97,10 @@ class MainActivity : AppCompatActivity() {
 
             while (spam) {
                 try {
+                    val deviceName = inputName.text.toString().take(10)
+                    
                     val data = AdvertiseData.Builder()
-                        .addServiceUuid(ParcelUuid(UUID.randomUUID()))
+                        .setIncludeDeviceName(true) 
                         .addManufacturerData(0xFFFF, safeBytes)
                         .build()
 
@@ -109,6 +110,19 @@ class MainActivity : AppCompatActivity() {
                         .setConnectable(false)
                         .setTimeout(0)
                         .build()
+
+                    // ВАЖНО: проверяем разрешение перед сменой имени
+                    if (ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED) {
+                        val bm = getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
+                        val adapter = bm.adapter
+                        if (adapter != null && adapter.isEnabled) {
+                            try {
+                                adapter.setName(deviceName) // Используем метод setName
+                            } catch (e: SecurityException) {
+                                Log.e(TAG, "Нет прав на смену имени")
+                            }
+                        }
+                    }
 
                     val callback = object : AdvertiseCallback() {
                         override fun onStartFailure(errorCode: Int) {
@@ -123,9 +137,9 @@ class MainActivity : AppCompatActivity() {
                     }
                     
                     var waited = 0
-                    while (spam && waited < 100) {
-                        Thread.sleep(10)
-                        waited += 10
+                    while (spam && waited < 1000) {
+                        Thread.sleep(50)
+                        waited += 50
                     }
                     
                     if (adv != null) {
@@ -141,7 +155,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun stopBleSpam() {
         spam = false
-        
         val callback = currentCallback
         val adv = advertiser
         if (callback != null && adv != null) {
@@ -152,35 +165,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         currentCallback = null
-        
-        output.text = "BLE-спам остановлен."
-    }
-
-    private fun dumpWifi() {
-        val paths = listOf(
-            "/data/misc/apexdata/com.android.wifi/WifiConfigStore.xml",
-            "/data/misc/wifi/WifiConfigStore.xml",
-            "/data/misc/wifi/wpa_supplicant.conf"
-        )
-        val sb = StringBuilder()
-        for (p in paths) {
-            val f = File(p)
-            if (f.exists() && f.canRead()) {
-                sb.append("=== $p ===\n")
-                val txt = f.readText()
-                val ssidRegex = Regex("<string name=\"SSID\">\"?([^\"<]+)\"?</string>")
-                val pskRegex = Regex("<string name=\"PreSharedKey\">\"?([^\"<]+)\"?</string>")
-                val ssids = ssidRegex.findAll(txt).map { it.groupValues[1] }.toList()
-                val psks = pskRegex.findAll(txt).map { it.groupValues[1] }.toList()
-                for (i in ssids.indices) {
-                    sb.append(ssids[i]).append(" -> ")
-                       .append(psks.getOrNull(i) ?: "(нет/скрыт)").append("\n")
-                }
-            } else {
-                sb.append("$p — нет доступа (нужен root)\n")
-            }
-        }
-        output.text = sb.toString()
+        output.text = "Вещание остановлено."
     }
 
     override fun onDestroy() {
